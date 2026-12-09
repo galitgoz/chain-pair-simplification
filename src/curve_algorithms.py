@@ -1,10 +1,10 @@
-"""Continuous global vertex-restricted simplification and discrete CPS references.
+"""Fréchet distance primitives and the independent continuous baseline (IC).
 
-The GCS solver represents Algorithm 1's cost lower envelope by its integer
-cost layers: reach[v,k,i] is the earliest reachable point on original edge i
-at spine v using exactly k shortcut links. No shortcut/subcurve anchoring.
+shortest_independent computes a shortest vertex-restricted simplification under
+the global continuous Fréchet distance. reach[v,k,i] is the earliest reachable
+point on input edge i when the simplification has reached vertex v using exactly
+k edges.
 """
-import itertools
 import numpy as np
 from numba import njit
 
@@ -65,21 +65,9 @@ def continuous_decision(P,Q,delta):
             if t<=thi+TOL: top[i,j]=t
     return right[-1,-1]<=1.+TOL or top[-1,-1]<=1.+TOL
 
-def continuous_distance(P,Q,absolute_tolerance=1e-5):
-    """Certified decision bracket [lower, upper], not an exact critical value."""
-    P=np.asarray(P,float); Q=np.asarray(Q,float)
-    lower=max(np.linalg.norm(P[0]-Q[0]),np.linalg.norm(P[-1]-Q[-1]))
-    upper=discrete_frechet(P,Q)
-    if continuous_decision(P,Q,lower): return float(lower),float(lower)
-    while upper-lower>absolute_tolerance:
-        mid=(lower+upper)/2
-        if continuous_decision(P,Q,mid): upper=mid
-        else: lower=mid
-    return float(lower),float(upper)
-
 @njit(cache=True)
 def local_shortcut_path(P,delta):
-    """Restricted local baseline; used ONLY as a feasible link-count upper bound."""
+    """Shortest local simplification; used only as an upper bound on the number of edges."""
     n=len(P); cost=np.full(n,n+1,np.int32); pred=np.full(n,-1,np.int32); cost[0]=0
     for v in range(1,n):
         for u in range(v):
@@ -140,13 +128,13 @@ def _gcs(P,delta,cap):
     return path
 
 def shortest_independent(P,delta):
-    """Shortest endpoint-preserving vertex subsequence under global continuous F.
+    """Shortest endpoint-preserving vertex subsequence under the global continuous Fréchet distance.
 
-    Algorithm 1 / Lemma 4 of the supplied full GCS paper, using integer cost
-    layers instead of explicitly subdividing all elementary intervals. The layers
-    here represent EXACT link counts (the minimum over them is the lower envelope).
-    Time O(n^3 K), memory O(n^2 K), K <= n-1 is a feasible local upper bound.
-    Floating-point geometric predicates have TOL=1e-10; no resampling is used.
+    Follows the free-space dynamic program for the vertex-restricted problem of
+    van de Kerkhof et al., "Global curve simplification" (ESA 2019, Section 3.3),
+    with one layer per exact number of edges instead of a subdivision into
+    elementary intervals. Time O(n^3 K) and memory O(n^2 K), where K <= n-1 is the
+    size of a local simplification. Geometric predicates use TOL = 1e-10.
     """
     P=np.ascontiguousarray(P,dtype=float)
     if delta<0 or not np.isfinite(delta) or len(P)==0 or not np.isfinite(P).all(): raise ValueError('Invalid curve/tolerance')
@@ -169,33 +157,3 @@ def discrete_frechet(P,Q):
             current[j]=max(preceding,np.linalg.norm(P[i]-Q[j]))
         prev=current
     return prev[-1]
-
-def cps_discrete_reference(A,B,delta1,delta2,delta3,fix_endpoints=False,max_vertices=10):
-    """Exact exhaustive small-instance CPS-3F oracle; not scalable Algorithm 2.
-
-    Fan et al. allow the first/last selected vertices to differ from the input
-    endpoints. They still require all original vertices to be traversed by each
-    discrete fidelity coupling. Minimize max(len(A'), len(B')).
-    """
-    if max(len(A),len(B))>max_vertices:
-        raise ValueError('Reference CPS is exponential; use only small contiguous windows')
-    def candidates(P,d):
-        result=[]
-        for size in range(1,len(P)+1):
-            for ids in itertools.combinations(range(len(P)),size):
-                if fix_endpoints and (ids[0]!=0 or ids[-1]!=len(P)-1): continue
-                if discrete_frechet(P,P[list(ids)])<=d+TOL: result.append(ids)
-        return result
-    ca,cb=candidates(A,delta1),candidates(B,delta2)
-    for k in range(1,max(len(A),len(B))+1):
-        for ia in ca:
-            if len(ia)>k: continue
-            for ib in cb:
-                if max(len(ia),len(ib))!=k: continue
-                if discrete_frechet(A[list(ia)],B[list(ib)])<=delta3+TOL:
-                    return dict(indices_A=np.array(ia),indices_B=np.array(ib),k=k,
-                                method='exact exhaustive discrete CPS-3F reference')
-    return None
-
-def cps_2f(*args,**kwargs):
-    raise NotImplementedError('CPS-2F is reserved; its constraints and objective must be specified before implementation.')

@@ -1,15 +1,17 @@
-"""Paper configuration DAGs; continuous GCS is in curve_algorithms.py.
+"""Configuration-graph search for chain pair simplification, and the ID baseline.
 
-CPS-3F: Fan et al. section 4, Algorithm 1 (explicit graph version).
-CPS-2F: Anchored endpoints; asynchronous discrete coupling; objective max(kA,kB).
+solve_cps(kind='CPS-3F') is the exact algorithm of Fan et al. for CPS-3F, used
+in the experiments. solve_cps(kind='CPS-2F') implements the basic CPS-2F
+algorithm (Chapter 5 of the thesis) and is used only to cross-check
+solvers.improved.
+Simplifications keep both endpoints; the objective is max(kA, kB).
 """
 import heapq
-import itertools
 import time
 import numpy as np
 from numba import njit
-from curve_algorithms import (ball_segment_interval, segment_frechet_decision,
-    continuous_decision, discrete_frechet, shortest_independent)
+from curve_algorithms import (ball_segment_interval, continuous_decision,
+    discrete_frechet, shortest_independent)
 
 EPS = 1e-9
 
@@ -17,10 +19,11 @@ class ResourceLimit(RuntimeError):
     pass
 
 def extended_curve(P, delta):
-    """Original vertices plus exact sphere/edge intersections, ordered on P.
+    """Extended curve: the vertices of P and the intersections of its edges with the
+    spheres of radius delta around its vertices, ordered along P.
 
-    Auxiliary points are owner positions ONLY, never output candidates.
-    Store curve parameters to disambiguate coincident spatial points.
+    Auxiliary points are positions on the input curve, never output vertices.
+    Curve parameters are returned to distinguish points that coincide in space.
     """
     parameters = list(map(float, range(len(P))))
     for i in range(len(P)-1):
@@ -57,7 +60,11 @@ def _discrete_edges(P,d,max_edges):
 
 @njit(cache=True)
 def _continuous_edges(P,X,d,max_edges):
-    """Incremental exact curve/segment test; includes zero-cost owner motion."""
+    """Edges of the single-curve graph under continuous fidelity, tested incrementally.
+
+    Edges with pp == p (advancing along the input while the output vertex stays the
+    same) have cost 0.
+    """
     n=len(P); h=len(X); edges=[]
     for p in range(n):
         for pp in range(p,n):
@@ -126,39 +133,15 @@ def discrete_coupling(A,B):
     while path[-1]!=(0,0):path.append(pred[path[-1]])
     return np.asarray(path[::-1],int),float(D[-1,-1])
 
-def alternate_certificate(A,B,d1,d2,d3,ia,ib,limit=150000):
-    """Optional exact lower-bound witness search; does not claim graph execution.
-
-    Any feasible pair with max count equal to the independent lower bound is
-    globally optimal. Failure to find one proves nothing and falls back to DP.
-    """
-    bound=max(len(ia),len(ib));tested=0;sets=[]
-    for P,Q,d,base,other in [(A,B,d1,ia,ib),(B,A,d2,ib,ia)]:
-        choices=[base]
-        for k in range(len(base),bound+1):
-            for middle in itertools.combinations(range(1,len(P)-1),k-2):
-                ids=np.array((0,)+middle+(len(P)-1,));tested+=1
-                if tested>limit:return None,tested
-                if not continuous_decision(P,P[ids],d):continue
-                if discrete_frechet(P[ids],Q[other])<=d3+EPS:
-                    return ((ids,other) if len(sets)==0 else (other,ids)),tested
-                choices.append(ids)
-        sets.append(choices)
-    for a in sets[0]:
-        for b in sets[1]:
-            tested+=1
-            if tested>limit:return None,tested
-            if discrete_frechet(A[a],B[b])<=d3+EPS:return (a,b),tested
-    return None,tested
-
 def solve_cps(A,B,d1,d2,d3,kind,*,certificate=True,max_states=300000,
               max_transitions=15000000,seconds=90.,max_chain_edges=2000000):
-    """Same min/max-count recurrence as paper DP, sparse reachable states.
+    """Search over the reachable configurations, in topological order of u+v.
 
-    X[state][r] stores minimum B hops at EXACT A hop count r. This is the
-    equivalent exact-count formulation; a single scalar cost is insufficient.
-    All non-self product transitions advance topological key u+v.
-    Resource exits never claim infeasibility or optimality.
+    values[state][r] is the minimum number of edges of B' over paths to state
+    whose A' has exactly r edges. With certificate=True, the search is skipped
+    when the independent simplifications already satisfy the coupling constraint;
+    the experiments use certificate=False. Exceeding a resource limit raises
+    ResourceLimit and never reports infeasibility or optimality.
     """
     start=time.perf_counter(); A=np.ascontiguousarray(A,float);B=np.ascontiguousarray(B,float)
     floor=max(np.linalg.norm(A[0]-B[0]),np.linalg.norm(A[-1]-B[-1]))
@@ -168,11 +151,6 @@ def solve_cps(A,B,d1,d2,d3,kind,*,certificate=True,max_states=300000,
     if certificate and discrete_frechet(A[ia],B[ib])<=d3+EPS:
         return finish(A,B,ia,ib,d1,d2,d3,kind,'optimal_independent_certificate',start,
                       lower_bound=lower,states=0,transitions=0)
-    if certificate and kind=='CPS-2F':
-        alternate,tests=alternate_certificate(A,B,d1,d2,d3,ia,ib)
-        if alternate is not None:
-            return finish(A,B,*alternate,d1,d2,d3,kind,'optimal_alternate_certificate',start,
-                          lower_bound=lower,states=0,transitions=0,certificate_tests=tests)
     ga=chain_graph(A,d1,kind,max_chain_edges);gb=chain_graph(B,d2,kind,max_chain_edges)
     na,nb=len(A),len(B);end=(ga['size']-1,gb['size']-1)
     allowed=np.linalg.norm(A[:,None]-B[None,:],axis=2)<=d3+EPS

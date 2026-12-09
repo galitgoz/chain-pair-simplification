@@ -1,12 +1,20 @@
 cff-version: 1.2.0
-message: "These citation details describe the tagged v1.0.0 research snapshot. If using newer code from main, also record the exact commit."
+message: "If you use this software or these results, please cite the thesis below."
 type: software
-title: "Chain pair simplification"
+title: "Chain pair simplification under the continuous Fréchet distance: experiments"
 authors:
   - family-names: Gozoltzani
     given-names: Galit
-version: 1.0.0
-date-released: 2026-09-20
+date-released: 2026-12-09
 repository-code: "https://github.com/galitgoz/chain-pair-simplification"
-url: "https://github.com/galitgoz/chain-pair-simplification/tree/v1.0.0"
 license: MIT
+preferred-citation:
+  type: thesis
+  title: "The Chain Pair Simplification Problem under the Continuous Fréchet Distance"
+  authors:
+    - family-names: Gozoltzani
+      given-names: Galit
+  thesis-type: "M.Sc. thesis"
+  institution:
+    name: "The Open University of Israel"
+  year: 2026

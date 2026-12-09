@@ -5,9 +5,5 @@ __pycache__/
 *.pyc
 *.nbc
 *.nbi
-*.egg-info/
-build/
-dist/
-reproduced/
-.env
-.env.*
+reproduced.csv
+figures/

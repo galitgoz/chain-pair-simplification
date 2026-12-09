@@ -1,2 +1,0 @@
-# Keep the archived primary table byte-for-byte across checkouts.
-results/primary.csv -text
